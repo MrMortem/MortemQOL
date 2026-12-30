@@ -2,8 +2,12 @@
 local M = {}
 
 local PANEL_WIDTH = 4.2
+-- Moves shorter than this are slips while clicking, not drags.
+local MIN_DRAG = 0.15
 local panel = nil
 local was_dragging = false
+-- Where the panel sits when it isn't being dragged.
+local rest_x, rest_y = nil, nil
 local badge_signature = nil
 local badged = {}
 local reason_shown = nil
@@ -70,17 +74,20 @@ local function destroy_panel()
   if panel then panel:remove() end
   panel = nil
   reason_shown = nil
+  was_dragging = false
 end
 
 local function create_panel(reasons, mode)
   destroy_panel()
   local config = MQOL.mod.config
   local x, y = default_position()
+  rest_x, rest_y = config.panel_x or x, config.panel_y or y
+  -- The game draws plain boxes under the deck, which then takes their clicks. Popups go on top.
   panel = UIBox({
     definition = panel_definition(reasons, mode),
-    config = { align = "cm", offset = { x = 0, y = 0 } },
+    config = { align = "cm", offset = { x = 0, y = 0 }, instance_type = "POPUP" },
   })
-  panel:hard_set_T(config.panel_x or x, config.panel_y or y, panel.T.w, panel.T.h)
+  panel:hard_set_T(rest_x, rest_y, panel.T.w, panel.T.h)
   panel.states.drag.can = true
   panel.states.collide.can = true
 end
@@ -149,9 +156,15 @@ end
 local function remember_position()
   local dragging = panel.states.drag.is
   if was_dragging and not dragging then
-    MQOL.mod.config.panel_x = panel.T.x
-    MQOL.mod.config.panel_y = panel.T.y
-    if SMODS.save_mod_config then SMODS.save_mod_config(MQOL.mod) end
+    local moved = math.max(math.abs(panel.T.x - rest_x), math.abs(panel.T.y - rest_y))
+    if moved < MIN_DRAG then
+      panel:hard_set_T(rest_x, rest_y, panel.T.w, panel.T.h)
+    else
+      rest_x, rest_y = panel.T.x, panel.T.y
+      MQOL.mod.config.panel_x = rest_x
+      MQOL.mod.config.panel_y = rest_y
+      if SMODS.save_mod_config then SMODS.save_mod_config(MQOL.mod) end
+    end
   end
   was_dragging = dragging
 end
@@ -161,7 +174,8 @@ function M.refresh()
   local enabled = MQOL.settings.assist()
   local mode = MQOL.settings.mode()
   local selecting = G.STAGE == G.STAGES.RUN and G.STATE == G.STATES.SELECTING_HAND
-  if not enabled or not selecting or state.status == "idle" then
+  -- The deck view and pause menu open without leaving SELECTING_HAND.
+  if not enabled or not selecting or G.OVERLAY_MENU or state.status == "idle" then
     destroy_panel()
     clear_badges()
     return
